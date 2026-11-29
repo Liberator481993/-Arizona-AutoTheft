@@ -2,7 +2,7 @@
 -- Version 0.3.0: direct Android center-touch backend
 -- Target: NeoMLoader v1.0.70 / MLoader.lua v0.2.3
 -- Uses the MoonLoader compatibility surface exposed by NeoMLoader.
--- This build intentionally does NOT inject blind screen taps.
+-- Sends discrete Android DOWN/UP events at the exact screen center only.
 script_name("Arizona AutoTheft [NeoMLoader]")
 script_author("Liberium")
 script_version("0.3.0")
@@ -12,6 +12,9 @@ local targetTextdraw = nil
 local touchContext = nil
 local runStartedAt = 0
 local maxRunSeconds = 75
+local widgetMonitorActive = false
+local widgetMissingScans = 0
+local widgetScanAt = 0
 local inspectedTargetId = nil
 local ambiguityWarned = false
 local targetStableScans = 0
@@ -90,6 +93,7 @@ local function collectRuntimeReport()
     add("luajava", isValue("luajava") or safeRequire("luajava") ~= nil)
     add("widgets", isValue("widgets") or safeRequire("widgets") ~= nil)
     add("Android touch bridge", isValue("luajava") or safeRequire("luajava") ~= nil)
+    add("getWidgetTouchZone", isFunction("getWidgetTouchZone"))
 
     local inputNames = {
         "touch", "onTouch", "inputTap", "tapScreen", "sendTouch",
@@ -372,12 +376,87 @@ local function sendCenterTap()
     return true
 end
 
+-- NeoMLoader exposes widget touch-zone inspection on some builds.
+-- Accept both x/y/width/height and left/top/right/bottom return layouts,
+-- in normalized, SA-MP virtual, or physical-screen coordinates.
+local function centerWidgetVisible()
+    if not isFunction("getWidgetTouchZone") then return false end
+
+    local sw, sh = centerBounds()
+    local function containsCenter(x, y, a, b, mode)
+        if mode == "xywh" then
+            return sw / 2 >= x and sw / 2 <= x + a
+               and sh / 2 >= y and sh / 2 <= y + b
+               and a > 0 and b > 0
+               and a <= sw * 0.35 and b <= sh * 0.45
+        end
+        return sw / 2 >= x and sw / 2 <= a
+           and sh / 2 >= y and sh / 2 <= b
+           and a > x and b > y
+           and (a - x) <= sw * 0.35 and (b - y) <= sh * 0.45
+    end
+
+    for id = 0, 255 do
+        local ok, a, b, c, d = pcall(getWidgetTouchZone, id)
+        if ok then
+            if type(a) == "table" then
+                local x = tonumber(a.x or a.left or a[1])
+                local y = tonumber(a.y or a.top or a[2])
+                local z = tonumber(a.width or a.w or a.right or a[3])
+                local q = tonumber(a.height or a.h or a.bottom or a[4])
+                if x and y and z and q then
+                    local scale = 1
+                    if math.abs(x) <= 1 and math.abs(y) <= 1 then
+                        scale = math.min(sw, sh)
+                    elseif x <= 640 and y <= 448 and sw > 1000 then
+                        -- Also test the common 640x448 SA-MP virtual canvas.
+                        if containsCenter(320, 224, 52, 52, "xywh") then
+                            return true
+                        end
+                    end
+                    x, y, z, q = x * scale, y * scale, z * scale, q * scale
+                    if containsCenter(x, y, z, q, "xywh") or
+                       containsCenter(x, y, z, q, "ltrb") then
+                        return true
+                    end
+                end
+            elseif type(a) == "number" and type(b) == "number"
+               and type(c) == "number" and type(d) == "number" then
+                if containsCenter(a, b, c, d, "xywh") or
+                   containsCenter(a, b, c, d, "ltrb") then
+                    return true
+                end
+                -- Common SA-MP virtual coordinate space.
+                if math.abs(a - 320) <= 52 and math.abs(b - 224) <= 52 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 local function processAutoTheft()
     local now = os.clock()
     if now - runStartedAt >= maxRunSeconds then
         enabled = false
         chat("Защитный лимит времени достигнут. Автонажатия остановлены.")
         return
+    end
+
+    if widgetMonitorActive and now - widgetScanAt >= 0.60 then
+        widgetScanAt = now
+        if centerWidgetVisible() then
+            widgetMissingScans = 0
+        else
+            widgetMissingScans = widgetMissingScans + 1
+            if widgetMissingScans >= 3 then
+                enabled = false
+                touchContext = nil
+                chat("Центральный игровой виджет исчез. Автонажатия остановлены.")
+                return
+            end
+        end
     end
 
     if now - lastTapAt >= tapInterval then
@@ -408,11 +487,15 @@ local function toggleAutoTheft()
     end
 
     touchContext = context
+    widgetMonitorActive = isFunction("getWidgetTouchZone") and centerWidgetVisible()
+    widgetMissingScans = 0
+    widgetScanAt = os.clock()
     enabled = true
     runStartedAt = os.clock()
     lastTapAt = 0
     chat("Автоугон включён: отдельные касания строго в центре экрана.")
-    chat("Для ручной остановки повтори /ugon. Защитный лимит — 75 секунд.")
+    chat(widgetMonitorActive and "Контроль исчезновения центрального виджета включён." or "Виджет не удалось привязать; действует защитный лимит 75 секунд.")
+    chat("Для ручной остановки повтори /ugon.")
 end
 
 function main()
