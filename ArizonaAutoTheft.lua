@@ -9,6 +9,8 @@ script_version("0.2.0")
 
 local VERSION = "0.2.0"
 local targetTextdraw = nil
+local inspectedTargetId = nil
+local ambiguityWarned = false
 local targetStableScans = 0
 local targetMissingScans = 0
 local lastTapAt = 0
@@ -222,10 +224,14 @@ local function inspectCenterTextdraws()
             item.id, item.x, item.y, item.label ~= "" and item.label or "<пусто>"))
     end
     if #found == 1 then
-        chat("Кандидат найден. Для запуска используй /ugon.")
+        inspectedTargetId = found[1].id
+        chat("Кандидат ID " .. inspectedTargetId .. " закреплён.")
+        chat("Убедись, что это кнопка с рукой, затем включай /ugon.")
     elseif #found > 1 then
+        inspectedTargetId = nil
         chat("Центр неоднозначен — автоматические нажатия заблокированы.")
     else
+        inspectedTargetId = nil
         chat("Кнопка не обнаружена как TextDraw. Нажатия не отправлялись.")
     end
 end
@@ -249,9 +255,10 @@ local function processAutoTheft()
             return
         end
 
-        if #found == 1 then
+        if #found == 1 and inspectedTargetId ~= nil and found[1].id == inspectedTargetId then
             local id = found[1].id
             targetMissingScans = 0
+            ambiguityWarned = false
             if targetTextdraw == id then
                 targetStableScans = targetStableScans + 1
             else
@@ -269,6 +276,7 @@ local function processAutoTheft()
                 targetMissingScans = targetMissingScans + 1
                 if targetMissingScans >= 3 then
                     enabled = false
+                    inspectedTargetId = nil
                     resetTarget()
                     chat("Интерфейс угона исчез. Автонажатия остановлены.")
                     return
@@ -277,12 +285,13 @@ local function processAutoTheft()
         else
             targetStableScans = 0
             targetTextdraw = nil
-            if hadTarget then
+            if hadTarget or (#found == 1 and inspectedTargetId ~= nil) then
                 enabled = false
                 resetTarget()
-                chat("В центре несколько TextDraw. Режим остановлен ради безопасности.")
-            else
-                chat("В центре несколько TextDraw — ожидаю однозначную цель.")
+                chat("Цель изменилась или стала неоднозначной. Режим остановлен.")
+            elseif not ambiguityWarned then
+                ambiguityWarned = true
+                chat("Нужно ровно одно центральное TextDraw. Автонажатия заблокированы.")
             end
             return
         end
@@ -305,11 +314,16 @@ local function toggleAutoTheft()
     enabled = not enabled
 
     if enabled then
+        if inspectedTargetId == nil then
+            enabled = false
+            chat("Сначала открой интерфейс угона и выполни /ugoninspect.")
+            return
+        end
         resetTarget()
         scanAt = 0
         lastTapAt = 0
-        chat("Режим включён. Ищу единственный TextDraw в центре экрана.")
-        chat("Кнопки справа и произвольные координаты не нажимаются.")
+        ambiguityWarned = false
+        chat("Режим включён. Закреплённая центральная кнопка: ID " .. inspectedTargetId .. ".")
     else
         resetTarget()
         chat("Режим выключен.")
