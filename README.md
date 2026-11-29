@@ -12,10 +12,10 @@ Experimental script for Arizona Mobile using the NeoMLoader runtime.
 ## Commands
 
 - `/ugon` — enable or disable guarded auto-click mode.
-- `/ugoninspect` — inspect TextDraws located near the screen center without clicking.
+- `/ugoninspect` — inspect TextDraws near the screen center without clicking; copies the full report to the clipboard when a clipboard API is available.
 - `/ugonreport` — print and save a runtime/API report.
 
-## Current test build: 0.2.0
+## Current test build: 0.2.1
 
 This build uses only the runtime exports confirmed in the user's NeoMLoader report:
 `sampTextdrawIsExists`, `sampTextdrawGetPos`, `sampTextdrawGetString`, and
@@ -40,7 +40,7 @@ scripts, then run `/ugoninspect` while the theft interface is visible.
 If exactly one central TextDraw is reported, run `/ugon` to test the guarded
 automation. Use `/ugon` again to stop manually.
 
-The report is also written as `ArizonaAutoTheft-report.txt` in the script
+The `/ugoninspect` result is copied as plain text using an available clipboard export function (`setclipboard`, `toclipboard`, `setClipboardText`, `setClipboard`, or `Clipboard.set`). If none is available, the report is printed in chat. The runtime report is also written as `ArizonaAutoTheft-report.txt` in the script
 working directory when file writing is available.
 
 `ArizonaAutoTheft.lua` is the current test script. No MonetLoader-specific APIs
