@@ -1,14 +1,17 @@
 -- Arizona AutoTheft for NeoMLoader
--- Version 0.2.0: guarded center-only TextDraw automation
+-- Version 0.3.0: direct Android center-touch backend
 -- Target: NeoMLoader v1.0.70 / MLoader.lua v0.2.3
 -- Uses the MoonLoader compatibility surface exposed by NeoMLoader.
 -- This build intentionally does NOT inject blind screen taps.
 script_name("Arizona AutoTheft [NeoMLoader]")
 script_author("Liberium")
-script_version("0.2.1")
+script_version("0.3.0")
 
-local VERSION = "0.2.1"
+local VERSION = "0.3.0"
 local targetTextdraw = nil
+local touchContext = nil
+local runStartedAt = 0
+local maxRunSeconds = 75
 local inspectedTargetId = nil
 local ambiguityWarned = false
 local targetStableScans = 0
@@ -86,6 +89,7 @@ local function collectRuntimeReport()
     add("mimgui", safeRequire("mimgui") ~= nil)
     add("luajava", isValue("luajava") or safeRequire("luajava") ~= nil)
     add("widgets", isValue("widgets") or safeRequire("widgets") ~= nil)
+    add("Android touch bridge", isValue("luajava") or safeRequire("luajava") ~= nil)
 
     local inputNames = {
         "touch", "onTouch", "inputTap", "tapScreen", "sendTouch",
@@ -284,91 +288,131 @@ local function resetTarget()
     hadTarget = false
 end
 
-local function processAutoTheft()
-    local now = os.clock()
-    if now - scanAt >= scanInterval then
-        scanAt = now
-        local found = scanCenterTextdraws()
-        if not found then
-            enabled = false
-            resetTarget()
-            chat("TextDraw API недоступен. Режим выключен без нажатий.")
-            return
-        end
-
-        if #found == 1 and inspectedTargetId ~= nil and found[1].id == inspectedTargetId then
-            local id = found[1].id
-            targetMissingScans = 0
-            ambiguityWarned = false
-            if targetTextdraw == id then
-                targetStableScans = targetStableScans + 1
-            else
-                targetTextdraw = id
-                targetStableScans = 1
-            end
-            if not hadTarget and targetStableScans >= 2 then
-                hadTarget = true
-                chat("Центральная кнопка обнаружена (TextDraw ID " .. id .. ").")
-            end
-        elseif #found == 0 then
-            targetStableScans = 0
-            targetTextdraw = nil
-            if hadTarget then
-                targetMissingScans = targetMissingScans + 1
-                if targetMissingScans >= 3 then
-                    enabled = false
-                    inspectedTargetId = nil
-                    resetTarget()
-                    chat("Интерфейс угона исчез. Автонажатия остановлены.")
-                    return
-                end
-            end
-        else
-            targetStableScans = 0
-            targetTextdraw = nil
-            if hadTarget or (#found == 1 and inspectedTargetId ~= nil) then
-                enabled = false
-                resetTarget()
-                chat("Цель изменилась или стала неоднозначной. Режим остановлен.")
-            elseif not ambiguityWarned then
-                ambiguityWarned = true
-                chat("Нужно ровно одно центральное TextDraw. Автонажатия заблокированы.")
-            end
-            return
-        end
+local function resolveAndroidTouch()
+    local lj = rawget(_G, "luajava") or safeRequire("luajava")
+    if type(lj) ~= "table" or type(lj.bindClass) ~= "function" then
+        return nil, "luajava bridge unavailable"
     end
 
-    if targetTextdraw ~= nil and targetStableScans >= 2 and
-       now - lastTapAt >= tapInterval then
-        local ok, err = pcall(sampSendClickTextdraw, targetTextdraw)
+    local ok, classes = pcall(function()
+        return {
+            UnityPlayer = lj.bindClass("com.unity3d.player.UnityPlayer"),
+            MotionEvent = lj.bindClass("android.view.MotionEvent"),
+            SystemClock = lj.bindClass("android.os.SystemClock")
+        }
+    end)
+    if not ok or not classes then
+        return nil, "Android input classes unavailable"
+    end
+
+    local activity = classes.UnityPlayer.currentActivity
+    if activity == nil then return nil, "Unity activity unavailable" end
+
+    local okView, decor = pcall(function()
+        return activity:getWindow():getDecorView()
+    end)
+    if not okView or decor == nil then
+        return nil, "game surface unavailable"
+    end
+
+    local okSize, width, height = pcall(function()
+        return decor:getWidth(), decor:getHeight()
+    end)
+    if not okSize or type(width) ~= "number" or type(height) ~= "number"
+       or width < 100 or height < 100 then
+        return nil, "game surface has invalid dimensions"
+    end
+
+    return {
+        decor = decor,
+        motionEvent = classes.MotionEvent,
+        systemClock = classes.SystemClock,
+        width = width,
+        height = height
+    }
+end
+
+-- Dispatch a real DOWN/UP pair only at the exact screen center.
+-- This deliberately cannot reach the cancel control positioned to the right.
+local function sendCenterTap()
+    if not touchContext then
+        local context, err = resolveAndroidTouch()
+        if not context then return false, err end
+        touchContext = context
+    end
+
+    local ctx = touchContext
+    local x, y = ctx.width * 0.5, ctx.height * 0.5
+    if x > ctx.width * 0.55 or x < ctx.width * 0.45 then
+        return false, "center coordinate safety check failed"
+    end
+
+    local ok, err = pcall(function()
+        local downTime = ctx.systemClock.uptimeMillis()
+        local downEvent = ctx.motionEvent.obtain(
+            downTime, downTime, 0, x, y, 0
+        )
+        ctx.decor:dispatchTouchEvent(downEvent)
+        downEvent:recycle()
+
+        wait(55)
+
+        local upTime = ctx.systemClock.uptimeMillis()
+        local upEvent = ctx.motionEvent.obtain(
+            downTime, upTime, 1, x, y, 0
+        )
+        ctx.decor:dispatchTouchEvent(upEvent)
+        upEvent:recycle()
+    end)
+
+    if not ok then
+        touchContext = nil
+        return false, tostring(err)
+    end
+    return true
+end
+
+local function processAutoTheft()
+    local now = os.clock()
+    if now - runStartedAt >= maxRunSeconds then
+        enabled = false
+        chat("Защитный лимит времени достигнут. Автонажатия остановлены.")
+        return
+    end
+
+    if now - lastTapAt >= tapInterval then
+        local ok, err = sendCenterTap()
         if not ok then
             enabled = false
-            resetTarget()
-            chat("Ошибка отправки клика. Режим выключен: " .. tostring(err))
+            chat("Не удалось отправить касание по центру: " .. tostring(err))
+            chat("Режим выключен без попыток нажимать другие области.")
             return
         end
-        lastTapAt = now
+        lastTapAt = os.clock()
     end
 end
 
 local function toggleAutoTheft()
-    enabled = not enabled
-
     if enabled then
-        if inspectedTargetId == nil then
-            enabled = false
-            chat("Сначала открой интерфейс угона и выполни /ugoninspect.")
-            return
-        end
-        resetTarget()
-        scanAt = 0
-        lastTapAt = 0
-        ambiguityWarned = false
-        chat("Режим включён. Закреплённая центральная кнопка: ID " .. inspectedTargetId .. ".")
-    else
-        resetTarget()
+        enabled = false
+        touchContext = nil
         chat("Режим выключен.")
+        return
     end
+
+    local context, err = resolveAndroidTouch()
+    if not context then
+        chat("Android touch API недоступен: " .. tostring(err))
+        chat("Автонажатия не запускались.")
+        return
+    end
+
+    touchContext = context
+    enabled = true
+    runStartedAt = os.clock()
+    lastTapAt = 0
+    chat("Автоугон включён: отдельные касания строго в центре экрана.")
+    chat("Для ручной остановки повтори /ugon. Защитный лимит — 75 секунд.")
 end
 
 function main()
@@ -403,7 +447,7 @@ function main()
     end)
 
     chat("Загружен для NeoMLoader v" .. VERSION .. ".")
-    chat("/ugon — автоугон; /ugoninspect — проверка центральной кнопки; /ugonreport — API.")
+    chat("/ugon — автоугон по центру; повтори /ugon для остановки; /ugonreport — API.")
 
     while true do
         wait(50)
