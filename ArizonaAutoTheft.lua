@@ -164,15 +164,16 @@ end
 -- SA-MP TextDraw coordinates normally use a 640x448 virtual canvas.
 -- Only a unique TextDraw near the exact screen center can become the target.
 local function centerBounds()
-    local sw, sh = 640, 448
+    local sw, sh = 2436, 1080
     if isFunction("getScreenResolution") then
         local ok, w, h = pcall(getScreenResolution)
         if ok and type(w) == "number" and type(h) == "number" then
             sw, sh = w, h
         end
     end
-    if sw > 1000 then return sw / 2, sh / 2, 64, 64 end
-    return 320, 224, 52, 52
+    -- TextDraw positions usually use SA-MP's 640x448 virtual canvas.
+    -- Pixel-space is also accepted for runtimes that expose physical coords.
+    return sw, sh
 end
 
 local function scanCenterTextdraws()
@@ -182,14 +183,16 @@ local function scanCenterTextdraws()
         return nil, "TextDraw click API unavailable"
     end
 
-    local cx, cy, rx, ry = centerBounds()
+    local sw, sh = centerBounds()
     local found = {}
     for id = 0, 2047 do
         local existsOk, exists = pcall(sampTextdrawIsExists, id)
         if existsOk and exists then
             local posOk, x, y = pcall(sampTextdrawGetPos, id)
             if posOk and type(x) == "number" and type(y) == "number" then
-                if math.abs(x - cx) <= rx and math.abs(y - cy) <= ry then
+                local virtualCenter = math.abs(x - 320) <= 52 and math.abs(y - 224) <= 52
+                local pixelCenter = math.abs(x - sw / 2) <= 64 and math.abs(y - sh / 2) <= 64
+                if virtualCenter or pixelCenter then
                     local label = ""
                     if isFunction("sampTextdrawGetString") then
                         local textOk, value = pcall(sampTextdrawGetString, id)
