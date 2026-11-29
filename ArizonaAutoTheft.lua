@@ -5,9 +5,9 @@
 -- This build intentionally does NOT inject blind screen taps.
 script_name("Arizona AutoTheft [NeoMLoader]")
 script_author("Liberium")
-script_version("0.2.0")
+script_version("0.2.1")
 
-local VERSION = "0.2.0"
+local VERSION = "0.2.1"
 local targetTextdraw = nil
 local inspectedTargetId = nil
 local ambiguityWarned = false
@@ -208,30 +208,71 @@ local function scanCenterTextdraws()
     return found
 end
 
+
+local function copyToClipboard(value)
+    local candidates = {"setclipboard", "toclipboard", "setClipboardText", "setClipboard", "copyToClipboard"}
+    for _, name in ipairs(candidates) do
+        local fn = rawget(_G, name)
+        if type(fn) == "function" then
+            local ok = pcall(fn, value)
+            if ok then return true, name end
+        end
+    end
+
+    local clipboard = rawget(_G, "Clipboard")
+    if type(clipboard) == "table" and type(clipboard.set) == "function" then
+        local ok = pcall(clipboard.set, value)
+        if ok then return true, "Clipboard.set" end
+    end
+
+    return false, nil
+end
+
 local function inspectCenterTextdraws()
     local found, err = scanCenterTextdraws()
     if not found then
         chat("Проверка центра недоступна: " .. tostring(err))
         return
     end
-    chat("Центральных TextDraw: " .. #found)
+    local report = {
+        "ARIZONA AUTOTHEFT — CENTER TEXTDRAW INSPECT",
+        "Version=" .. VERSION,
+        "Found=" .. #found
+    }
     for i, item in ipairs(found) do
-        if i > 8 then
-            chat("... остальные скрыты")
+        if i > 64 then
+            report[#report + 1] = "... truncated after 64 entries"
             break
         end
-        chat(string.format("ID=%d X=%.1f Y=%.1f Текст=%s",
-            item.id, item.x, item.y, item.label ~= "" and item.label or "<пусто>"))
+        report[#report + 1] = string.format("ID=%d X=%.1f Y=%.1f Text=%s",
+            item.id, item.x, item.y, item.label ~= "" and item.label or "<empty>")
     end
+
     if #found == 1 then
         inspectedTargetId = found[1].id
-        chat("Кандидат ID " .. inspectedTargetId .. " закреплён.")
-        chat("Убедись, что это кнопка с рукой, затем включай /ugon.")
+        report[#report + 1] = "Candidate=" .. inspectedTargetId .. " (locked)"
+        report[#report + 1] = "Verify this is the hand button before /ugon."
     elseif #found > 1 then
         inspectedTargetId = nil
-        chat("Центр неоднозначен — автоматические нажатия заблокированы.")
+        report[#report + 1] = "Status=AMBIGUOUS; auto-click blocked"
     else
         inspectedTargetId = nil
+        report[#report + 1] = "Status=NO_CENTER_TEXTDRAW; no clicks sent"
+    end
+
+    local copied, clipboardApi = copyToClipboard(table.concat(report, "\\n"))
+    chat("Центральных TextDraw: " .. #found)
+    if copied then
+        chat("Результат инспекта скопирован в буфер (" .. clipboardApi .. ").")
+    else
+        chat("Буфер обмена недоступен. Ниже результат в чате:")
+        for _, line in ipairs(report) do chat(line) end
+    end
+    if #found == 1 then
+        chat("Кандидат ID " .. inspectedTargetId .. " закреплён. Проверь кнопку с рукой.")
+    elseif #found > 1 then
+        chat("Центр неоднозначен — автоматические нажатия заблокированы.")
+    else
         chat("Кнопка не обнаружена как TextDraw. Нажатия не отправлялись.")
     end
 end
