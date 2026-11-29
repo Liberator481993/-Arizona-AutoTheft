@@ -1,12 +1,21 @@
 -- Arizona AutoTheft for NeoMLoader
+-- Version 0.2.0: guarded center-only TextDraw automation
 -- Target: NeoMLoader v1.0.70 / MLoader.lua v0.2.3
 -- Uses the MoonLoader compatibility surface exposed by NeoMLoader.
 -- This build intentionally does NOT inject blind screen taps.
 script_name("Arizona AutoTheft [NeoMLoader]")
 script_author("Liberium")
-script_version("0.1.1")
+script_version("0.2.0")
 
-local VERSION = "0.1.1"
+local VERSION = "0.2.0"
+local targetTextdraw = nil
+local targetStableScans = 0
+local targetMissingScans = 0
+local lastTapAt = 0
+local scanAt = 0
+local scanInterval = 0.30
+local tapInterval = 0.18
+local hadTarget = false
 local enabled = false
 local runtimeReady = false
 local encodingUtf8 = nil
@@ -66,6 +75,10 @@ local function collectRuntimeReport()
     add("sampAddChatMessage", isFunction("sampAddChatMessage"))
     add("sampProcessChatInput", isFunction("sampProcessChatInput"))
     add("sampIsAvailable", isFunction("isSampAvailable"))
+    add("sampSendClickTextdraw", isFunction("sampSendClickTextdraw"))
+    add("sampTextdrawGetString", isFunction("sampTextdrawGetString"))
+    add("sampTextdrawGetPos", isFunction("sampTextdrawGetPos"))
+    add("sampTextdrawIsExists", isFunction("sampTextdrawIsExists"))
     add("wait", isFunction("wait"))
     add("ffi", safeRequire("ffi") ~= nil)
     add("mimgui", safeRequire("mimgui") ~= nil)
@@ -147,13 +160,155 @@ local function printRuntimeReport()
     end
 end
 
+
+-- SA-MP TextDraw coordinates normally use a 640x448 virtual canvas.
+-- Only a unique TextDraw near the exact screen center can become the target.
+local function centerBounds()
+    local sw, sh = 640, 448
+    if isFunction("getScreenResolution") then
+        local ok, w, h = pcall(getScreenResolution)
+        if ok and type(w) == "number" and type(h) == "number" then
+            sw, sh = w, h
+        end
+    end
+    if sw > 1000 then return sw / 2, sh / 2, 64, 64 end
+    return 320, 224, 52, 52
+end
+
+local function scanCenterTextdraws()
+    if not (isFunction("sampTextdrawIsExists") and
+            isFunction("sampTextdrawGetPos") and
+            isFunction("sampSendClickTextdraw")) then
+        return nil, "TextDraw click API unavailable"
+    end
+
+    local cx, cy, rx, ry = centerBounds()
+    local found = {}
+    for id = 0, 2047 do
+        local existsOk, exists = pcall(sampTextdrawIsExists, id)
+        if existsOk and exists then
+            local posOk, x, y = pcall(sampTextdrawGetPos, id)
+            if posOk and type(x) == "number" and type(y) == "number" then
+                if math.abs(x - cx) <= rx and math.abs(y - cy) <= ry then
+                    local label = ""
+                    if isFunction("sampTextdrawGetString") then
+                        local textOk, value = pcall(sampTextdrawGetString, id)
+                        if textOk and value ~= nil then label = tostring(value) end
+                    end
+                    found[#found + 1] = {id = id, x = x, y = y, label = label}
+                end
+            end
+        end
+    end
+    return found
+end
+
+local function inspectCenterTextdraws()
+    local found, err = scanCenterTextdraws()
+    if not found then
+        chat("Проверка центра недоступна: " .. tostring(err))
+        return
+    end
+    chat("Центральных TextDraw: " .. #found)
+    for i, item in ipairs(found) do
+        if i > 8 then
+            chat("... остальные скрыты")
+            break
+        end
+        chat(string.format("ID=%d X=%.1f Y=%.1f Текст=%s",
+            item.id, item.x, item.y, item.label ~= "" and item.label or "<пусто>"))
+    end
+    if #found == 1 then
+        chat("Кандидат найден. Для запуска используй /ugon.")
+    elseif #found > 1 then
+        chat("Центр неоднозначен — автоматические нажатия заблокированы.")
+    else
+        chat("Кнопка не обнаружена как TextDraw. Нажатия не отправлялись.")
+    end
+end
+
+local function resetTarget()
+    targetTextdraw = nil
+    targetStableScans = 0
+    targetMissingScans = 0
+    hadTarget = false
+end
+
+local function processAutoTheft()
+    local now = os.clock()
+    if now - scanAt >= scanInterval then
+        scanAt = now
+        local found = scanCenterTextdraws()
+        if not found then
+            enabled = false
+            resetTarget()
+            chat("TextDraw API недоступен. Режим выключен без нажатий.")
+            return
+        end
+
+        if #found == 1 then
+            local id = found[1].id
+            targetMissingScans = 0
+            if targetTextdraw == id then
+                targetStableScans = targetStableScans + 1
+            else
+                targetTextdraw = id
+                targetStableScans = 1
+            end
+            if not hadTarget and targetStableScans >= 2 then
+                hadTarget = true
+                chat("Центральная кнопка обнаружена (TextDraw ID " .. id .. ").")
+            end
+        elseif #found == 0 then
+            targetStableScans = 0
+            targetTextdraw = nil
+            if hadTarget then
+                targetMissingScans = targetMissingScans + 1
+                if targetMissingScans >= 3 then
+                    enabled = false
+                    resetTarget()
+                    chat("Интерфейс угона исчез. Автонажатия остановлены.")
+                    return
+                end
+            end
+        else
+            targetStableScans = 0
+            targetTextdraw = nil
+            if hadTarget then
+                enabled = false
+                resetTarget()
+                chat("В центре несколько TextDraw. Режим остановлен ради безопасности.")
+            else
+                chat("В центре несколько TextDraw — ожидаю однозначную цель.")
+            end
+            return
+        end
+    end
+
+    if targetTextdraw ~= nil and targetStableScans >= 2 and
+       now - lastTapAt >= tapInterval then
+        local ok, err = pcall(sampSendClickTextdraw, targetTextdraw)
+        if not ok then
+            enabled = false
+            resetTarget()
+            chat("Ошибка отправки клика. Режим выключен: " .. tostring(err))
+            return
+        end
+        lastTapAt = now
+    end
+end
+
 local function toggleAutoTheft()
     enabled = not enabled
 
     if enabled then
-        chat("Режим включён. Ожидаю подтверждённый обработчик кнопки мини-игры.")
-        chat("Никаких случайных нажатий и кнопки отмены скрипт не отправляет.")
+        resetTarget()
+        scanAt = 0
+        lastTapAt = 0
+        chat("Режим включён. Ищу единственный TextDraw в центре экрана.")
+        chat("Кнопки справа и произвольные координаты не нажимаются.")
     else
+        resetTarget()
         chat("Режим выключен.")
     end
 end
@@ -185,8 +340,12 @@ function main()
         printRuntimeReport()
     end)
 
+    sampRegisterChatCommand("ugoninspect", function()
+        inspectCenterTextdraws()
+    end)
+
     chat("Загружен для NeoMLoader v" .. VERSION .. ".")
-    chat("/ugon — вкл/выкл режим автоугона; /ugonreport — отчёт API.")
+    chat("/ugon — автоугон; /ugoninspect — проверка центральной кнопки; /ugonreport — API.")
 
     while true do
         wait(500)
@@ -194,12 +353,12 @@ function main()
             break
         end
 
-        -- Deliberately no tap loop until the actual NeoMLoader touch/textdraw
-        -- interface and the theft button's identity are established.
-        -- This prevents accidental presses on Cancel or other game controls.
         if enabled and type(sampIsAvailable) == "function" and not sampIsAvailable() then
             enabled = false
+            resetTarget()
             chat("Связь с SAMP потеряна. Режим выключен.")
+        elseif enabled then
+            processAutoTheft()
         end
     end
 end
