@@ -351,7 +351,7 @@ function main()
     chat("/ugon — автоугон; /ugoninspect — проверка центральной кнопки; /ugonreport — API.")
 
     while true do
-        wait(500)
+        wait(50)
         if not runtimeReady then
             break
         end
