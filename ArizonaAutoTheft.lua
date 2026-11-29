@@ -405,16 +405,13 @@ local function centerWidgetVisible()
                 local z = tonumber(a.width or a.w or a.right or a[3])
                 local q = tonumber(a.height or a.h or a.bottom or a[4])
                 if x and y and z and q then
-                    local scale = 1
                     if math.abs(x) <= 1 and math.abs(y) <= 1 then
-                        scale = math.min(sw, sh)
+                        x, z = x * sw, z * sw
+                        y, q = y * sh, q * sh
                     elseif x <= 640 and y <= 448 and sw > 1000 then
-                        -- Also test the common 640x448 SA-MP virtual canvas.
-                        if containsCenter(320, 224, 52, 52, "xywh") then
-                            return true
-                        end
+                        x, z = x * sw / 640, z * sw / 640
+                        y, q = y * sh / 448, q * sh / 448
                     end
-                    x, y, z, q = x * scale, y * scale, z * scale, q * scale
                     if containsCenter(x, y, z, q, "xywh") or
                        containsCenter(x, y, z, q, "ltrb") then
                         return true
