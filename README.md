@@ -11,17 +11,37 @@ Experimental script for Arizona Mobile using the NeoMLoader runtime.
 
 ## Commands
 
-- `/ugon` — enable or disable AutoTheft mode.
+- `/ugon` — enable or disable guarded auto-click mode.
+- `/ugoninspect` — inspect TextDraws located near the screen center without clicking.
 - `/ugonreport` — print and save a runtime/API report.
 
-## Current test build: 0.1.1
+## Current test build: 0.2.0
 
-This build verifies the NeoMLoader SAMP bridge and inventories available input/textdraw exports. It does **not** yet send automatic taps. Public NeoMLoader materials confirm the Lua/MoonLoader compatibility surface, but do not document a supported Android touch-injection API or identify the theft minigame's hand button.
+This build uses only the runtime exports confirmed in the user's NeoMLoader report:
+`sampTextdrawIsExists`, `sampTextdrawGetPos`, `sampTextdrawGetString`, and
+`sampSendClickTextdraw`.
 
-The script intentionally does not tap arbitrary screen coordinates and never presses the cancel control. Automatic tapping will be enabled only after the runtime report establishes a supported input route and the theft button can be distinguished from other controls.
+When `/ugon` is enabled, the script searches for exactly one existing TextDraw
+near the screen center. It requires the same candidate to remain present across
+two scans before sending repeated TextDraw clicks. TextDraws to the right of
+center (including the cancel area) are outside the target region.
+
+The script stops after the central candidate disappears for three consecutive
+scans. It does not use the 03:13 timer. If there are multiple central TextDraws,
+the target is ambiguous and clicking is blocked. If the hand button is rendered
+as a native widget rather than a SAMP TextDraw, this build will not click it;
+it reports that no central TextDraw target was found instead of falling back
+to blind screen taps.
 
 ## Install
 
-Place `ArizonaAutoTheft.lua` in the NeoMLoader scripts directory, restart/reload scripts, and run `/ugonreport` in game. The report is also written as `ArizonaAutoTheft-report.txt` in the script working directory when file writing is available.
+Place `ArizonaAutoTheft.lua` in the NeoMLoader scripts directory, restart/reload
+scripts, then run `/ugoninspect` while the theft interface is visible.
+If exactly one central TextDraw is reported, run `/ugon` to test the guarded
+automation. Use `/ugon` again to stop manually.
 
-`ArizonaAutoTheft.lua` is the current test script. No MonetLoader-specific APIs are used.
+The report is also written as `ArizonaAutoTheft-report.txt` in the script
+working directory when file writing is available.
+
+`ArizonaAutoTheft.lua` is the current test script. No MonetLoader-specific APIs
+are used.
