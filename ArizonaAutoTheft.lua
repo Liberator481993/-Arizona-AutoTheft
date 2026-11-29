@@ -260,7 +260,7 @@ local function inspectCenterTextdraws()
         report[#report + 1] = "Status=NO_CENTER_TEXTDRAW; no clicks sent"
     end
 
-    local copied, clipboardApi = copyToClipboard(table.concat(report, "\\n"))
+    local copied, clipboardApi = copyToClipboard(table.concat(report, "\n"))
     chat("Центральных TextDraw: " .. #found)
     if copied then
         chat("Результат инспекта скопирован в буфер (" .. clipboardApi .. ").")
