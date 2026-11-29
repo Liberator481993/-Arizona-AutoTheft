@@ -9,7 +9,7 @@ script_version("0.4.0")
 
 local VERSION = "0.4.0"
 local targetTextdraw = nil
-local touchContext = nil
+local nativeTouch = nil
 local runStartedAt = 0
 local maxRunSeconds = 75
 local widgetMonitorActive = false
@@ -90,9 +90,9 @@ local function collectRuntimeReport()
     add("wait", isFunction("wait"))
     add("ffi", safeRequire("ffi") ~= nil)
     add("mimgui", safeRequire("mimgui") ~= nil)
-    add("luajava (not required)", isValue("luajava") or safeRequire("luajava") ~= nil)
     add("widgets", isValue("widgets") or safeRequire("widgets") ~= nil)
-    add("ffi native MultiTouch", safeRequire("ffi") ~= nil)
+    add("ffi native MultiTouch module", safeRequire("ffi") ~= nil)
+    add("native MultiTouch handler resolved", nativeTouch ~= nil)
     add("getWidgetTouchZone", isFunction("getWidgetTouchZone"))
 
     local inputNames = {
@@ -296,7 +296,6 @@ end
 -- Ported from the user's SawmillBot Neo implementation; no luajava dependency.
 local ffiLib = safeRequire("ffi")
 local bitLib = safeRequire("bit")
-local nativeTouch = nil
 local nativeTouchAddress = nil
 local nativeTouchLastScan = 0
 local nativeTouchScanInterval = 5
